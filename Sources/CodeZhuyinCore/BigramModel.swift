@@ -46,66 +46,75 @@ public final class BigramModel: @unchecked Sendable {
     }
 
     public init(data: NSData) throws {
-        storage = data
-        base = data.bytes
+        // 初始化完成前不能碰 self：一律用區域變數讀檔
+        let ptr = data.bytes
         let length = data.length
-        func u16(_ at: Int) -> Int { Int(UInt16(littleEndian: base.loadUnaligned(fromByteOffset: at, as: UInt16.self))) }
-        func u32(_ at: Int) -> Int { Int(UInt32(littleEndian: base.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
-        func u64(_ at: Int) -> UInt64 { UInt64(littleEndian: base.loadUnaligned(fromByteOffset: at, as: UInt64.self)) }
+        func r16(_ at: Int) -> Int { Int(UInt16(littleEndian: ptr.loadUnaligned(fromByteOffset: at, as: UInt16.self))) }
+        func r32(_ at: Int) -> Int { Int(UInt32(littleEndian: ptr.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
+        func r64(_ at: Int) -> UInt64 { UInt64(littleEndian: ptr.loadUnaligned(fromByteOffset: at, as: UInt64.self)) }
 
-        guard length >= 36, memcmp(base, "SJLM0001", 8) == 0 else { throw LoadError.format("magic") }
-        let v = u32(8)
-        let total = u64(12)
-        let endTotal = u64(20)
-        discount = Double(bitPattern: u64(28))
-        guard v >= 2, total > 0, discount.isFinite else { throw LoadError.format("header") }
+        guard length >= 36, memcmp(ptr, "SJLM0001", 8) == 0 else { throw LoadError.format("magic") }
+        let v = r32(8)
+        let total = r64(12)
+        let endTotal = r64(20)
+        let d = Double(bitPattern: r64(28))
+        guard v >= 2, total > 0, d.isFinite else { throw LoadError.format("header") }
 
         var offset = 36
         var starts = [UInt32]()
         starts.reserveCapacity(v + 1)
         for _ in 0..<v {
             guard offset + 2 <= length else { throw LoadError.format("vocab") }
-            let size = u16(offset)
+            let size = r16(offset)
             offset += 2
             starts.append(UInt32(offset))
             offset += size
         }
         guard offset <= length else { throw LoadError.format("vocab") }
         starts.append(UInt32(offset + 2))  // 讓最後一個詞也能用「下一個起點 − 2」算結尾
-        vocabStart = starts
-        vocabCount = v
         offset += 8 * v  // unigram 次數：解碼用不到
 
         guard offset + 4 <= length else { throw LoadError.format("contexts") }
-        let c = u32(offset)
+        let c = r32(offset)
         offset += 4
-        contextCount = c
-        contextIDOffset = offset
+        let idOffset = offset
         offset += 4 * c
-        contextTotalOffset = offset
+        let totalOffset = offset
         offset += 8 * c
-        contextRangeOffset = offset
+        let rangeOffset = offset
         offset += 4 * (c + 1)
         guard offset + 4 <= length else { throw LoadError.format("entries") }
-        let e = u32(offset)
+        let e = r32(offset)
         offset += 4
-        nextOffset = offset
+        let nextStart = offset
         offset += 4 * e
-        countOffset = offset
+        let countStart = offset
         offset += 4 * e
         guard offset == length else { throw LoadError.format("length") }
 
         var backs = [Double](repeating: 1, count: c)
         for i in 0..<c {
-            let lo = u32(contextRangeOffset + 4 * i)
-            let hi = u32(contextRangeOffset + 4 * (i + 1))
+            let lo = r32(rangeOffset + 4 * i)
+            let hi = r32(rangeOffset + 4 * (i + 1))
             guard lo <= hi, hi <= e else { throw LoadError.format("range") }
             var kept = 0.0
-            for j in lo..<hi { kept += Double(u32(countOffset + 4 * j)) - discount }
-            let contextTotal = Double(u64(contextTotalOffset + 8 * i))
+            for j in lo..<hi { kept += Double(r32(countStart + 4 * j)) - d }
+            let contextTotal = Double(r64(totalOffset + 8 * i))
             guard contextTotal > 0 else { throw LoadError.format("total") }
             backs[i] = 1 - kept / contextTotal
         }
+
+        storage = data
+        base = ptr
+        vocabCount = v
+        vocabStart = starts
+        discount = d
+        contextCount = c
+        contextIDOffset = idOffset
+        contextTotalOffset = totalOffset
+        contextRangeOffset = rangeOffset
+        nextOffset = nextStart
+        countOffset = countStart
         back = backs
         endBackoff = Double(endTotal) / Double(total)
     }
