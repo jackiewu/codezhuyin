@@ -167,6 +167,20 @@ public final class InputEngine {
             rewalk()
         }
     }
+    /// 詞語接續模型（BopoMola 通語 bigram）：整句組字看前後詞，長串同音字才選得對。nil＝舊的 unigram 組字
+    public var languageModel: BigramModel? {
+        get { decoder.languageModel }
+        set {
+            guard newValue !== decoder.languageModel else { return }
+            decoder.languageModel = newValue
+            rewalk()
+        }
+    }
+    /// 游標前的文字（殼層在組字開始時讀，只在記憶體、不存檔）：當第一個詞的前文
+    public var leftContext: String {
+        get { decoder.leftContext }
+        set { decoder.leftContext = newValue }
+    }
     /// 情境詞：讀音 → 打開的情境裡的詞（nil＝沒有情境）
     public var contextUnigrams: ((String) -> [Unigram])? {
         didSet {

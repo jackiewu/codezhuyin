@@ -1,3 +1,5 @@
+import Foundation
+
 /// 組字區元素：一個已完成的注音音節，或一段直出文字（英文、標點）。
 public enum Element: Equatable, Sendable {
     case reading(String)  // canonical 注音（含調號），如 "ㄋㄧˇ"
@@ -26,7 +28,7 @@ public struct DecodedSegment: Equatable, Sendable {
     public var end: Int { start + length }
 }
 
-/// 整句解碼：音節串 → 詞圖 → 最佳路徑（unigram 分數 DP）。
+/// 整句解碼：音節串 → 詞圖 → 最佳路徑（有語言模型時是 bigram Viterbi，沒有時是 unigram 分數 DP）。
 /// pin（使用者指定的候選）強制走過，等長重疊的其他節點一律跳過。
 public struct SentenceDecoder {
     private let lexicon: Lexicon
@@ -39,8 +41,21 @@ public struct SentenceDecoder {
     /// 詞對加分的權重：2.0 由 --eval --train 掃描而得
     /// （同句打 1 次 87%、3 次 96%；未學過的句子完全不受影響）
     public var transitionWeight = 2.0
-    /// 每個跨距取幾個候選進詞圖：>1 才讓上下文有選擇餘地
+    /// 每個跨距取幾個候選進詞圖：>1 才讓上下文有選擇餘地（有語言模型時用 lmCandidateDepth）
     public var candidateDepth = 4
+    /// 詞語接續模型（BopoMola 通語 bigram）：有它時每個詞的分數改成
+    /// λ·ln P(詞|前一詞) + (1−λ)·詞庫分數，路徑最後加句尾項，不再用 nodePenalty。
+    /// nil＝舊的 unigram 組字（沒有模型檔時）
+    public var languageModel: BigramModel?
+    /// 語言模型的權重 λ：0.7 由 BopoMola CC0 評測集掃描而得（0.5／0.6／0.7／0.8）
+    public var lambda = 0.7
+    /// 有語言模型時每個跨距試幾個詞（同 BopoMola PER_KEY）
+    public var lmCandidateDepth = 12
+    /// 游標前的文字（組字開始時由殼層讀，只取同一行）：
+    /// 結尾的漢字當第一個詞的前一詞；裡面的相鄰兩字在候選路徑重現就加分
+    public var leftContext = ""
+    /// 前文重現的加分（每對相鄰漢字）：BopoMola RECUR_BETA = 2（log10）換成 ln
+    private let recurrenceBonus = 2 * M_LN10
     /// 相似音（ㄓㄗ、ㄕㄙ、ㄣㄥ…互通）：開啟後打錯也找得到字
     public var fuzzyEnabled = false
     /// 相似音候選的罰分：確保正確讀音永遠排在前面，只在沒有更好選擇時遞補
@@ -92,6 +107,72 @@ public struct SentenceDecoder {
         let segment: DecodedSegment
         let score: Double
         let prevIndex: Int  // states[segment.start] 的索引；-1 代表句首
+        /// 下一個詞看到的前文（語言模型用；英文、標點等直出片段後面重新從句首算）
+        var context: BigramModel.Context = .none
+    }
+
+    /// 有語言模型時，一次組字共用的查詢結果
+    private struct LMScope {
+        let model: BigramModel
+        let lambda: Double
+        let start: BigramModel.Context
+        let recurring: Set<String>
+        let sentenceStart: BigramModel.Context
+        var ids: [String: Int?] = [:]
+
+        mutating func id(_ word: String) -> Int? {
+            if let cached = ids[word] { return cached }
+            let found = model.wordID(word)
+            ids[word] = found
+            return found
+        }
+    }
+
+    private static func isHan(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3134F: return true
+        default: return false
+        }
+    }
+
+    /// 游標前文 → 第一個詞的前一詞：結尾連續的至多 2 個漢字，先試整段、再試最後一個字，
+    /// 模型裡有接續資料才算；否則從句首算（BopoMola decoder.md §4.3）
+    static func historyWord(_ text: String, model: BigramModel) -> String {
+        var tail: [Unicode.Scalar] = []
+        for scalar in text.unicodeScalars.reversed() {
+            guard isHan(scalar), tail.count < 2 else { break }
+            tail.insert(scalar, at: 0)
+        }
+        guard !tail.isEmpty else { return BigramModel.sentenceStart }
+        let whole = String(String.UnicodeScalarView(tail))
+        if model.hasContext(whole) { return whole }
+        let last = String(String.UnicodeScalarView([tail.last!]))
+        if model.hasContext(last) { return last }
+        return BigramModel.sentenceStart
+    }
+
+    /// 前文最後 64 個字裡兩個都是漢字的相鄰字對（BopoMola decoder.md §4.6）
+    static func recurringPairs(_ text: String) -> Set<String> {
+        let scalars = Array(text.unicodeScalars.suffix(64))
+        guard scalars.count >= 2 else { return [] }
+        var pairs = Set<String>()
+        for i in 0..<(scalars.count - 1) where isHan(scalars[i]) && isHan(scalars[i + 1]) {
+            pairs.insert(String(String.UnicodeScalarView([scalars[i], scalars[i + 1]])))
+        }
+        return pairs
+    }
+
+    /// 文字裡有幾個相鄰字對出現在前文（頭一個字可以是前一個詞的最後一個字）
+    private func recurrenceCount(_ text: String, after previous: String?, in pairs: Set<String>) -> Int {
+        guard !pairs.isEmpty else { return 0 }
+        var chars = Array(text)
+        if let last = previous?.last { chars.insert(last, at: 0) }
+        guard chars.count >= 2 else { return 0 }
+        var count = 0
+        for i in 0..<(chars.count - 1) where pairs.contains(String([chars[i], chars[i + 1]])) {
+            count += 1
+        }
+        return count
     }
 
     /// Viterbi：逐節點保留狀態，轉移時加上使用者語料的詞對加分
@@ -100,6 +181,17 @@ public struct SentenceDecoder {
         guard n > 0 else { return [] }
 
         var states = [[State]](repeating: [], count: n + 1)
+        var lm: LMScope? = languageModel.map { model in
+            let history = Self.historyWord(leftContext, model: model)
+            return LMScope(
+                model: model,
+                lambda: lambda,
+                start: model.context(of: history),
+                recurring: Self.recurringPairs(leftContext),
+                sentenceStart: model.context(of: BigramModel.sentenceStart)
+            )
+        }
+        let penalty = lm == nil ? nodePenalty : 0
 
         // 只「跨過」pin 邊界的詞段不能走；以 pin 開頭、而且開頭幾個字跟 pin 一樣的詞可以走：
         // 先選了「私」再打 ㄧㄠˋ，要能組出詞庫裡的「私鑰」，而不是被釘死成「私」＋「要」。
@@ -130,13 +222,31 @@ public struct SentenceDecoder {
                         guard chars.count == end - start, inner.allSatisfy({ pin in
                             String(chars[(pin.start - start)..<(pin.end - start)]) == pin.value
                         }) else { return nil }
-                        return Node(segment: node.segment, score: node.score * 0.01)
+                        return Node(segment: node.segment, score: node.score * 0.01, usesModel: false)
                     }
                 }
                 for node in candidates {
-                    let base = node.score + nodePenalty
+                    let base = node.score + penalty
+                    // 這個詞之後的前文：直出片段（英文、標點）後面從句首重新算
+                    let isText = node.segment.reading != nil
+                    let wordID = isText ? lm?.id(node.segment.value) : nil
+                    let nextContext: BigramModel.Context = lm.map { scope in
+                        isText ? scope.model.context(of: wordID) : scope.sentenceStart
+                    } ?? .none
+                    // 語言模型的分數：λ·ln P(詞|前一詞) + (1−λ)·詞庫分數（ln）。使用者欽點的詞
+                    // 與 pin 底下的詞維持原本的固定分數，只當後面的詞的前文
+                    func scored(after context: BigramModel.Context) -> Double {
+                        guard let scope = lm, node.usesModel else { return base }
+                        let p = scope.model.probability(of: wordID, after: context, backoff: exp(node.score))
+                        return scope.lambda * log(max(p, 1e-300)) + (1 - scope.lambda) * node.score
+                    }
+                    func recurrence(after previous: String?) -> Double {
+                        guard let scope = lm, isText else { return 0 }
+                        return recurrenceBonus * Double(recurrenceCount(node.segment.value, after: previous, in: scope.recurring))
+                    }
                     if start == 0 {
-                        states[end].append(State(segment: node.segment, score: base, prevIndex: -1))
+                        let score = scored(after: lm?.start ?? .none) + recurrence(after: nil)
+                        states[end].append(State(segment: node.segment, score: score, prevIndex: -1, context: nextContext))
                         continue
                     }
                     var bestScore = -Double.infinity
@@ -145,14 +255,15 @@ public struct SentenceDecoder {
                         let bonus = transitionBonus.map {
                             transitionWeight * $0(previous.segment.value, node.segment.value)
                         } ?? 0
-                        let score = previous.score + base + bonus
+                        let joined = previous.segment.reading != nil ? previous.segment.value : nil
+                        let score = previous.score + scored(after: previous.context) + recurrence(after: joined) + bonus
                         if score > bestScore {
                             bestScore = score
                             bestPrev = index
                         }
                     }
                     if bestPrev >= 0 {
-                        states[end].append(State(segment: node.segment, score: bestScore, prevIndex: bestPrev))
+                        states[end].append(State(segment: node.segment, score: bestScore, prevIndex: bestPrev, context: nextContext))
                     }
                 }
             }
@@ -160,7 +271,12 @@ public struct SentenceDecoder {
 
         var result: [DecodedSegment] = []
         var position = n
-        var index = states[n].enumerated().max { $0.element.score < $1.element.score }?.offset ?? -1
+        // 句尾項：λ·ln P(</s>|最後一個詞)（最後是直出片段就不加）
+        func closing(_ state: State) -> Double {
+            guard let scope = lm, state.segment.reading != nil else { return state.score }
+            return state.score + scope.lambda * log(max(scope.model.endProbability(after: state.context), 1e-300))
+        }
+        var index = states[n].enumerated().max { closing($0.element) < closing($1.element) }?.offset ?? -1
         while position > 0, index >= 0 {
             let state = states[position][index]
             result.append(state.segment)
@@ -204,16 +320,18 @@ public struct SentenceDecoder {
     private struct Node {
         let segment: DecodedSegment
         let score: Double
+        /// 照語言模型打分（詞庫裡的詞）；pin、直出片段、查不到的讀音維持固定分數
+        var usesModel = true
     }
 
     private func nodes(_ elements: [Element], start: Int, end: Int, pins: [DecodedSegment]) -> [Node] {
         // pin 精確命中：只走 pin
         if let pin = pins.first(where: { $0.start == start && $0.end == end }) {
-            return [Node(segment: pin, score: 0)]  // 使用者欽點，分數歸零（最高待遇）
+            return [Node(segment: pin, score: 0, usesModel: false)]  // 使用者欽點，分數歸零（最高待遇）
         }
         let length = end - start
         if length == 1, case .literal(let text) = elements[start] {
-            return [Node(segment: DecodedSegment(start: start, length: 1, value: text, reading: nil), score: -0.1)]
+            return [Node(segment: DecodedSegment(start: start, length: 1, value: text, reading: nil), score: -0.1, usesModel: false)]
         }
         guard let reading = joinedReading(elements, start: start, end: end) else { return [] }
         let unigrams = allUnigrams(reading)
@@ -230,7 +348,7 @@ public struct SentenceDecoder {
             // 取前 K 名進詞圖：只留第一名的話，詞對加分沒有可選的對象
             let ranked = unigrams
                 .sorted { walkScore($0) > walkScore($1) }
-                .prefix(max(1, candidateDepth))
+                .prefix(max(1, languageModel == nil ? candidateDepth : lmCandidateDepth))
             return ranked.map { unigram in
                 Node(
                     segment: DecodedSegment(start: start, length: length, value: unigram.value, reading: reading),
@@ -240,7 +358,7 @@ public struct SentenceDecoder {
         }
         if length == 1 {
             // 詞庫沒有的讀音：原樣顯示注音，重罰但仍可通行
-            return [Node(segment: DecodedSegment(start: start, length: 1, value: reading, reading: reading), score: unknownPenalty)]
+            return [Node(segment: DecodedSegment(start: start, length: 1, value: reading, reading: reading), score: unknownPenalty, usesModel: false)]
         }
         return []
     }

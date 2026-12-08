@@ -25,6 +25,13 @@ if [ -f Resources/data/data.txt ]; then
   mkdir -p "$APP/Contents/Resources/data"
   cp Resources/data/data.txt Resources/data/LICENSE-* "$APP/Contents/Resources/data/" 2>/dev/null || true
 fi
+# 整句選字的語言模型（scripts/fetch-lm.sh 下載，約 88 MB）：沒有就退回只看詞頻
+if [ -f Resources/data/lm/bigram.sjlm ]; then
+  mkdir -p "$APP/Contents/Resources/data/lm"
+  cp Resources/data/lm/bigram.sjlm Resources/data/lm/LICENSE-* "$APP/Contents/Resources/data/lm/"
+else
+  echo "（沒有 Resources/data/lm/bigram.sjlm，App 不含語言模型；先跑 scripts/fetch-lm.sh）"
+fi
 
 codesign --force --options runtime --entitlements Resources/CodeZhuyin.entitlements --sign "$IDENTITY" "$APP"
 echo "完成：$APP"

@@ -22,8 +22,28 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" || true
           swift --version
 
+      - name: Language model
+        run: scripts/fetch-lm.sh
+
       - name: Test core
         run: swift test
+
+      # 選字正確率（BopoMola CC0 評測集）：只看詞頻 vs 加語言模型，結果寫進這次執行的摘要
+      - name: Evaluate
+        run: |
+          swift build -c release --product codezhuyin-cli
+          CLI=.build/release/codezhuyin-cli
+          {
+            echo "### 整句選字正確率"
+            echo
+            echo "| 評測集 | 只看詞頻 | 加語言模型 |"
+            echo "|---|---|---|"
+            for set in Tests/Fixtures/sentences.tsv Tests/Fixtures/bopomola/dev302.tsv Tests/Fixtures/bopomola/user-reported.tsv Tests/Fixtures/bopomola/user-typing.tsv; do
+              old=$("$CLI" --eval "$set" | grep '^整句正確' | sed 's/^整句正確 //')
+              new=$("$CLI" --eval "$set" --lm Resources/data/lm/bigram.sjlm | grep '^整句正確' | sed 's/^整句正確 //')
+              echo "| $(basename "$set") | $old | $new |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Package
         run: |
