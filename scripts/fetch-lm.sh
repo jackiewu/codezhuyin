@@ -9,18 +9,18 @@ URL="https://github.com/Nanako0129/BopoMola/releases/download/sj-lm-7-9.7m/bigra
 SHA256="e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a"
 DEST="Resources/data/lm/bigram.sjlm"
 
-mkdir -p "$(dirname "$DEST")"
+mkdir -p "$(dirname "${DEST}")"
 check() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$SHA256" ]; }
-if check "$DEST"; then
-  echo "語言模型已就緒：$DEST"
+if check "${DEST}"; then
+  echo "語言模型已就緒：${DEST}"
   exit 0
 fi
-TMP="$DEST.part"
-curl -fL --retry 3 -o "$TMP" "$URL"
-if ! check "$TMP"; then
-  rm -f "$TMP"
+TMP="${DEST}.part"
+curl -fL --retry 3 -o "${TMP}" "$URL"
+if ! check "${TMP}"; then
+  rm -f "${TMP}"
   echo "語言模型的 SHA-256 不符，已刪除" >&2
   exit 1
 fi
-mv "$TMP" "$DEST"
-echo "語言模型下載完成：$DEST（$(du -h "$DEST" | cut -f1)）"
+mv "${TMP}" "${DEST}"
+echo "語言模型下載完成：${DEST}（$(du -h "${DEST}" | cut -f1)）"
