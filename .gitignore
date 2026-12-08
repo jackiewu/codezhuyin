@@ -5,3 +5,5 @@ build/
 *.xcodeproj
 .swiftpm/
 *.preview.png
+Resources/data/lm/*.sjlm
+Resources/data/lm/*.part

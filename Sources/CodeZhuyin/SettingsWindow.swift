@@ -19,6 +19,7 @@ enum SettingKey {
     static let autoSpacing = "autoSpacing"
     static let pageSize = "pageSize"
     static let fuzzyReading = "fuzzyReading"
+    static let languageModel = "languageModel"  // 整句選字用詞語接續模型（BopoMola 通語）
     static let associations = "associations"
     static let smartInput = "smartInput"  // 智慧輸入總開關：打勾才啟動 Breeze
     static let aiCompletion = "aiCompletion"
@@ -43,6 +44,7 @@ enum SettingKey {
             autoSpacing: true,
             pageSize: 9,
             fuzzyReading: false,
+            languageModel: true,
             associations: true,
             smartInput: false,
             aiCompletion: true,
@@ -383,6 +385,7 @@ private struct SettingsView: View {
     @AppStorage(SettingKey.autoSpacing) private var autoSpacing = true
     @AppStorage(SettingKey.pageSize) private var pageSize = 9
     @AppStorage(SettingKey.fuzzyReading) private var fuzzyReading = false
+    @AppStorage(SettingKey.languageModel) private var languageModel = true
     @AppStorage(SettingKey.associations) private var associations = true
     @AppStorage(SettingKey.smartInput) private var smartInput = false
     @AppStorage(SettingKey.aiCompletion) private var aiCompletion = true
@@ -592,6 +595,7 @@ private struct SettingsView: View {
             }
             SectionTitle(text: "組字")
             Card {
+                ToggleRow(title: "整句選字看前後詞", detail: "用詞語接續統計（善解輸入法 BopoMola 的通語模型）選同音字，長句比較不會選錯。關掉＝只看詞頻。", isOn: $languageModel)
                 ToggleRow(title: "相似音修正", detail: "ㄓㄗ、ㄕㄙ、ㄣㄥ 打錯也找得到。正確讀音仍排最前面。", isOn: $fuzzyReading)
                 ToggleRow(title: "聯想詞", detail: "打字時提示你常接的下一個詞，Tab＋數字選。", last: true, isOn: $associations)
             }

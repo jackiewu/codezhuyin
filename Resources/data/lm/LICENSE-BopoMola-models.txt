@@ -1,0 +1,14 @@
+碼注音的整句選字用到以下資料檔（App 內附於 Contents/Resources/data/lm/）：
+
+bigram.sjlm — 善解輸入法 BopoMola 的語言模型「通語」SJ-LM-7-9.7M
+  來源：https://github.com/Nanako0129/BopoMola （Release sj-lm-7-9.7m）
+  SHA-256：e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a
+  授權：CC BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）
+  內容：詞與詞對的計數，由中文維基百科 2026-10-01 dump、Mozilla Common Voice、
+        Tatoeba、台灣口語合成句、g0v 公開訊息、台灣公開論壇等語料統計，不含原文。
+  署名：BopoMola contributors；Wikipedia contributors；Mozilla Common Voice contributors；
+        Tatoeba contributors。完整來源與署名見 BopoMola 的 LICENSES/data.md。
+  碼注音未修改這個檔案，原樣散布；它以 CC BY-SA 4.0 授權，與碼注音程式碼的 MIT 授權分開。
+
+讀檔與機率公式依 BopoMola 的規格文件（docs/spec/models.md §3.1、docs/spec/decoder.md §3.1、§4.3、§4.6，
+程式碼授權 Apache-2.0）以 Swift 重新實作，見 Sources/CodeZhuyinCore/BigramModel.swift。

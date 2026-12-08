@@ -224,6 +224,10 @@ class CodeZhuyinInputController: IMKInputController {
             return false
         }
 
+        // 組字開始：讀游標前的文字當前文（整句選字看第一個詞前面接什麼；只在記憶體，不存檔）
+        if engine.isIdle {
+            engine.leftContext = textBeforeComposition(client, limit: 64)
+        }
         let wasInLiteralRun = engine.isInLiteralRun
         let output = engine.handle(key)
         if let commit = output.commitText {
@@ -434,6 +438,8 @@ class CodeZhuyinInputController: IMKInputController {
             SmartInput.setEnabled(Self.smartInputOn(.aiCompletion) || Self.smartInputOn(.smartCorrection))
             let fuzzy = defaults.bool(forKey: SettingKey.fuzzyReading)
             if engine.fuzzyReadingEnabled != fuzzy { engine.fuzzyReadingEnabled = fuzzy }
+            let model = defaults.bool(forKey: SettingKey.languageModel) ? LexiconStore.languageModel : nil
+            if engine.languageModel !== model { engine.languageModel = model }
         }
         return engine
     }
@@ -539,12 +545,12 @@ class CodeZhuyinInputController: IMKInputController {
         }
     }
 
-    /// 文件裡組字區前面的文字（最多 40 字、只取同一行），給 AI 當上下文；app 不給讀就空字串
-    private func textBeforeComposition(_ client: IMKTextInput) -> String {
+    /// 文件裡組字區前面的文字（預設最多 40 字、只取同一行），給 AI 與整句選字當上下文；app 不給讀就空字串
+    private func textBeforeComposition(_ client: IMKTextInput, limit: Int = 40) -> String {
         let marked = client.markedRange()
         let location = marked.location != NSNotFound ? marked.location : client.selectedRange().location
         guard location != NSNotFound, location > 0 else { return "" }
-        let length = min(40, location)
+        let length = min(limit, location)
         let text = client.attributedSubstring(from: NSRange(location: location - length, length: length))?.string ?? ""
         return text.components(separatedBy: .newlines).last ?? ""
     }

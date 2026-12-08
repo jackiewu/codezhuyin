@@ -5,6 +5,8 @@ import CodeZhuyinCore
 enum LexiconStore {
     private(set) static var lexicon: Lexicon?
     private(set) static var englishDetector: EnglishDetector?
+    /// 詞語接續模型（App 內附 data/lm/bigram.sjlm，CC BY-SA 4.0）：沒有檔就是 nil，組字退回只看詞頻
+    private(set) static var languageModel: BigramModel?
     private static var loading = false
     private static var systemWords: [String] = []
 
@@ -22,6 +24,7 @@ enum LexiconStore {
         guard lexicon == nil, !loading else { return }
         loading = true
         let url = Bundle.main.url(forResource: "data", withExtension: "txt", subdirectory: "data")
+        let lmURL = Bundle.main.url(forResource: "bigram", withExtension: "sjlm", subdirectory: "data/lm")
         let contextEnglish = Contexts.store.englishWords  // 主執行緒先取好，背景只讀複本
         DispatchQueue.global(qos: .userInitiated).async {
             let loaded: Lexicon
@@ -36,12 +39,21 @@ enum LexiconStore {
             let system = (try? String(contentsOf: URL(fileURLWithPath: "/usr/share/dict/words"), encoding: .utf8))?
                 .split(separator: "\n").map(String.init) ?? []
             let detector: EnglishDetector? = EnglishDetector(words: system + TechWords.list + contextEnglish)
+            var model: BigramModel?
+            if let lmURL {
+                do {
+                    model = try BigramModel(contentsOf: lmURL)
+                } catch {
+                    Log.general.error("語言模型載入失敗：\(String(describing: error), privacy: .public)，組字改回只看詞頻")
+                }
+            }
             DispatchQueue.main.async {
+                languageModel = model
                 lexicon = loaded
                 systemWords = system
                 englishDetector = detector
                 loading = false
-                Log.general.info("詞庫就緒：\(loaded.entryCount) 條；英文偵測：\(detector == nil ? "無" : "有")")
+                Log.general.info("詞庫就緒：\(loaded.entryCount) 條；英文偵測：\(detector == nil ? "無" : "有")；語言模型：\(model == nil ? "無" : "有")")
             }
         }
     }

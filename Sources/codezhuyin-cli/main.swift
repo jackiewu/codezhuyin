@@ -8,12 +8,26 @@ var args = Array(CommandLine.arguments.dropFirst())
 
 // 評估模式：codezhuyin-cli --eval <tsv>（每行「讀音1-讀音2-…⇥預期句子」），量測組句正確率
 // 可加 --train <tsv>：先把該檔的句子當作使用者打過的內容學進去，再評估
+// 可加 --lm <bigram.sjlm>：用詞語接續模型組字（BK_LAMBDA 可改 λ）。tsv 第三欄（選填）是游標前文
 var evalPath: String?
 var trainPath: String?
-for flag in ["--eval", "--train"] {
+var lmPath: String?
+for flag in ["--eval", "--train", "--lm"] {
     if let index = args.firstIndex(of: flag), index + 1 < args.count {
-        if flag == "--eval" { evalPath = args[index + 1] } else { trainPath = args[index + 1] }
+        switch flag {
+        case "--eval": evalPath = args[index + 1]
+        case "--train": trainPath = args[index + 1]
+        default: lmPath = args[index + 1]
+        }
         args.removeSubrange(index...(index + 1))
+    }
+}
+let languageModel: BigramModel? = lmPath.flatMap { path in
+    do {
+        return try BigramModel(contentsOf: URL(fileURLWithPath: path))
+    } catch {
+        print("語言模型載入失敗：\(path)（\(error)）")
+        exit(1)
     }
 }
 
@@ -34,14 +48,19 @@ if let text = try? String(contentsOfFile: dataPath, encoding: .utf8) {
 
 func rows(_ path: String) -> [(readings: [String], expected: String)] {
     ((try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n") ?? []).compactMap {
-        let parts = $0.split(separator: "\t")
-        guard parts.count == 2 else { return nil }
+        let parts = $0.split(separator: "\t", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return nil }
         return (parts[0].split(separator: "-").map(String.init), String(parts[1]))
     }
 }
 
 if let evalPath {
     var decoder = SentenceDecoder(lexicon: lexicon)
+    decoder.languageModel = languageModel
+    if let lambda = ProcessInfo.processInfo.environment["BK_LAMBDA"].flatMap(Double.init) {
+        decoder.lambda = lambda
+    }
+    print("語言模型：\(languageModel == nil ? "無（unigram）" : "有（λ \(decoder.lambda)）")")
     if ProcessInfo.processInfo.environment["BK_FUZZY"] == "1" {
         decoder.fuzzyEnabled = true
         print("相似音：開")
@@ -76,9 +95,10 @@ if let evalPath {
 
     var sentenceHits = 0, total = 0, charHits = 0, charTotal = 0
     for line in (try? String(contentsOfFile: evalPath, encoding: .utf8))?.split(separator: "\n") ?? [] {
-        let parts = line.split(separator: "\t")
-        guard parts.count == 2 else { continue }
+        let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { continue }
         let elements = parts[0].split(separator: "-").map { Element.reading(String($0)) }
+        decoder.leftContext = parts.count > 2 ? String(parts[2]) : ""
         let got = decoder.walk(elements).map(\.value).joined()
         let want = String(parts[1])
         total += 1
@@ -94,6 +114,7 @@ if let evalPath {
 }
 
 let engine = InputEngine(lexicon: lexicon)
+engine.languageModel = languageModel
 engine.userPhrases = UserPhraseStore(fileURL: nil)  // 記憶體版：本次執行內可示範選字學習與自動造詞
 engine.englishDetector = try? EnglishDetector(contentsOf: URL(fileURLWithPath: "/usr/share/dict/words"))
 print("英文偵測：\(engine.englishDetector == nil ? "無" : "有（Tab 接受提示）")")
