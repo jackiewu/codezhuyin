@@ -29,6 +29,10 @@ fi
 if [ -f Resources/data/lm/bigram.sjlm ]; then
   mkdir -p "$APP/Contents/Resources/data/lm"
   cp Resources/data/lm/bigram.sjlm Resources/data/lm/LICENSE-* "$APP/Contents/Resources/data/lm/"
+  # 承接側檔（約 1.6 MB）：綁定這份通語，有就一起放
+  if [ -f Resources/data/lm/kn.sjkn ]; then
+    cp Resources/data/lm/kn.sjkn "$APP/Contents/Resources/data/lm/"
+  fi
 else
   echo "（沒有 Resources/data/lm/bigram.sjlm，App 不含語言模型；先跑 scripts/fetch-lm.sh）"
 fi

@@ -14,5 +14,8 @@
 ```sh
 swift build -c release --product codezhuyin-cli
 .build/release/codezhuyin-cli --eval Tests/Fixtures/bopomola/dev302.tsv                                      # 只看詞頻
-.build/release/codezhuyin-cli --eval Tests/Fixtures/bopomola/dev302.tsv --lm Resources/data/lm/bigram.sjlm   # 加語言模型
+.build/release/codezhuyin-cli --eval Tests/Fixtures/bopomola/dev302.tsv --lm Resources/data/lm/bigram.sjlm   # 加語言模型（同資料夾的 kn.sjkn 承接側檔一起載入）
+.build/release/codezhuyin-cli --eval Tests/Fixtures/bopomola/dev302.tsv --lm Resources/data/lm/bigram.sjlm --no-kn   # 只用 bigram
 ```
+
+對答案用寬鬆對照（BopoMola 論文 §4.1）：「她妳它牠嘗周臺裏」當成「他你他他嚐週台裡」，只差在這些寫法的句子算對。

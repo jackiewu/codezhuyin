@@ -10,7 +10,15 @@ import Foundation
 ///     其他：        P(w|v) = back(v)·pb          （v 沒有前文條目時 back = 1）
 ///     back(v) = 1 − Σ(次數 − D) / 前文總數
 ///
-/// pb 是詞庫分數換成的機率（呼叫端給）。整個檔用唯讀 mmap，不複製進記憶體（約 88 MB 的乾淨頁面，
+/// pb 是詞庫分數換成的機率（呼叫端給）。有「承接」Kneser–Ney 側檔（SJ-KN-2-397K，`SJKN0002`，
+/// BopoMola `docs/spec/models.md` §3.3、`decoder.md` §3.3）時，模型詞彙裡的詞的 pb 先換成
+///
+///     pb_KN = β·(N(w)+1)/ΣN′ + (1−β)·pb      N(w)＝w 接在幾種不同的詞後面
+///
+/// 只出現在固定搭配裡的字（「長」只在「長大」「長高」裡常見）回退機率因此變小，
+/// 常用單字組合不會靠單字頻率贏過整詞。句尾與詞彙外的詞不換。
+///
+/// 整個檔用唯讀 mmap，不複製進記憶體（約 88 MB 的乾淨頁面，
 /// 系統隨時可丟），載入時只多算一張每個前文的 back 表（約 1.8 MB）。
 public final class BigramModel: @unchecked Sendable {
     /// 一個詞在模型裡當「前一個詞」的位置（沒有前文條目＝nil，機率只剩回退）
@@ -40,12 +48,22 @@ public final class BigramModel: @unchecked Sendable {
     private let back: [Double]
     /// P(</s>) 的回退值：句尾總次數 ÷ N
     private let endBackoff: Double
+    /// 承接側檔：每個詞的接續次數 N(w)（u32[V]，唯讀映射）；nil＝沒有側檔
+    private let continuation: NSData?
+    private let continuationTotal: Double
+    /// 承接的權重 β（取側檔檔頭；出貨的檔是 1）
+    public let kneserNeyBeta: Double
+    public var hasKneserNey: Bool { continuation != nil }
 
-    public convenience init(contentsOf url: URL) throws {
-        try self.init(data: try NSData(contentsOf: url, options: .alwaysMapped))
+    /// - Parameter kneserNey: 承接側檔 `kn.sjkn`；nil 或檔不存在就只用 bigram
+    public convenience init(contentsOf url: URL, kneserNey: URL? = nil) throws {
+        let side = try kneserNey.flatMap { url -> NSData? in
+            FileManager.default.fileExists(atPath: url.path) ? try NSData(contentsOf: url, options: .alwaysMapped) : nil
+        }
+        try self.init(data: try NSData(contentsOf: url, options: .alwaysMapped), kneserNey: side)
     }
 
-    public init(data: NSData) throws {
+    public init(data: NSData, kneserNey side: NSData? = nil) throws {
         // 初始化完成前不能碰 self：一律用區域變數讀檔
         let ptr = data.bytes
         let length = data.length
@@ -104,7 +122,23 @@ public final class BigramModel: @unchecked Sendable {
             backs[i] = 1 - kept / contextTotal
         }
 
+        // 承接側檔：magic、V（u32）、通語 SHA-256（32）、θ（u32）、β（f64）、ΣN′（u64）、N u32[V]
+        var sideTotal = 0.0
+        var beta = 0.0
+        if let side {
+            let sp = side.bytes
+            guard side.length == 64 + 4 * v, memcmp(sp, "SJKN0002", 8) == 0,
+                  Int(UInt32(littleEndian: sp.loadUnaligned(fromByteOffset: 8, as: UInt32.self))) == v
+            else { throw LoadError.format("kn") }
+            beta = Double(bitPattern: UInt64(littleEndian: sp.loadUnaligned(fromByteOffset: 48, as: UInt64.self)))
+            sideTotal = Double(UInt64(littleEndian: sp.loadUnaligned(fromByteOffset: 56, as: UInt64.self)))
+            guard (0...1).contains(beta), sideTotal > 0 else { throw LoadError.format("kn header") }
+        }
+
         storage = data
+        continuation = side
+        continuationTotal = sideTotal
+        kneserNeyBeta = beta
         base = ptr
         vocabCount = v
         vocabStart = starts
@@ -162,8 +196,17 @@ public final class BigramModel: @unchecked Sendable {
     /// 這個詞在模型裡有沒有接續資料（游標前文要選得出歷史詞才用）
     public func hasContext(_ word: String) -> Bool { context(of: word).index != nil }
 
-    /// P(w | 前文)；`backoff` 是 w 的詞庫機率（詞庫分數換回機率）
-    public func probability(of word: Int?, after context: Context, backoff pb: Double) -> Double {
+    /// 承接換過的回退值：詞彙內的詞（id ≥ 2）換成 β·N′/ΣN′ + (1−β)·pb，其他照舊
+    func continuationBackoff(of word: Int?, backoff pb: Double) -> Double {
+        guard let continuation, let word, word >= 2 else { return pb }
+        let n = UInt32(littleEndian: continuation.bytes.loadUnaligned(fromByteOffset: 64 + 4 * word, as: UInt32.self))
+        return kneserNeyBeta * (Double(n) + 1) / continuationTotal + (1 - kneserNeyBeta) * pb
+    }
+
+    /// P(w | 前文)；`backoff` 是 w 的詞庫機率（詞庫分數換回機率）。
+    /// `kneserNey` 為 false 時不套承接（使用者學過、加了分的詞：換掉 pb 會把加分縮回去，BopoMola 同樣處理）
+    public func probability(of word: Int?, after context: Context, backoff: Double, kneserNey: Bool = true) -> Double {
+        let pb = kneserNey ? continuationBackoff(of: word, backoff: backoff) : backoff
         guard let i = context.index else { return pb }
         if let word {
             let lo = u32(contextRangeOffset + 4 * i)
@@ -186,6 +229,6 @@ public final class BigramModel: @unchecked Sendable {
 
     /// P(</s> | 前文)：句尾項用
     public func endProbability(after context: Context) -> Double {
-        probability(of: Self.sentenceEndID, after: context, backoff: endBackoff)
+        probability(of: Self.sentenceEndID, after: context, backoff: endBackoff, kneserNey: false)
     }
 }

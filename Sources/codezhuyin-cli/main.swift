@@ -9,7 +9,11 @@ var args = Array(CommandLine.arguments.dropFirst())
 // 評估模式：codezhuyin-cli --eval <tsv>（每行「讀音1-讀音2-…⇥預期句子」），量測組句正確率
 // 可加 --train <tsv>：先把該檔的句子當作使用者打過的內容學進去，再評估
 // 可加 --lm <bigram.sjlm>：用詞語接續模型組字（BK_LAMBDA 可改 λ）。tsv 第三欄（選填）是游標前文
+// 同資料夾有承接側檔 kn.sjkn 就一起載入；--no-kn 只用 bigram
+// 對答案時「她妳它牠嘗周臺裏」當成「他你他他嚐週台裡」（BopoMola 論文 §4.1 的寬鬆對照）
 var evalPath: String?
+let noKneserNey = args.contains("--no-kn")
+args.removeAll { $0 == "--no-kn" }
 var trainPath: String?
 var lmPath: String?
 for flag in ["--eval", "--train", "--lm"] {
@@ -24,7 +28,9 @@ for flag in ["--eval", "--train", "--lm"] {
 }
 let languageModel: BigramModel? = lmPath.flatMap { path in
     do {
-        return try BigramModel(contentsOf: URL(fileURLWithPath: path))
+        let url = URL(fileURLWithPath: path)
+        let side = noKneserNey ? nil : url.deletingLastPathComponent().appendingPathComponent("kn.sjkn")
+        return try BigramModel(contentsOf: url, kneserNey: side)
     } catch {
         print("語言模型載入失敗：\(path)（\(error)）")
         exit(1)
@@ -60,7 +66,7 @@ if let evalPath {
     if let lambda = ProcessInfo.processInfo.environment["BK_LAMBDA"].flatMap(Double.init) {
         decoder.lambda = lambda
     }
-    print("語言模型：\(languageModel == nil ? "無（unigram）" : "有（λ \(decoder.lambda)）")")
+    print("語言模型：\(languageModel.map { "有（λ \(decoder.lambda)，承接\($0.hasKneserNey ? "開" : "關")）" } ?? "無（unigram）")")
     if ProcessInfo.processInfo.environment["BK_FUZZY"] == "1" {
         decoder.fuzzyEnabled = true
         print("相似音：開")
@@ -93,6 +99,11 @@ if let evalPath {
         print("訓練：\(rows(trainPath).count) 句 → \(store.transitionCount) 組詞對")
     }
 
+    // 寬鬆對照：只差在這幾個通用寫法的句子算對
+    func relaxed(_ text: String) -> String {
+        let map: [Character: Character] = ["她": "他", "妳": "你", "它": "他", "牠": "他", "嘗": "嚐", "周": "週", "臺": "台", "裏": "裡"]
+        return String(text.map { map[$0] ?? $0 })
+    }
     var sentenceHits = 0, total = 0, charHits = 0, charTotal = 0
     for line in (try? String(contentsOfFile: evalPath, encoding: .utf8))?.split(separator: "\n") ?? [] {
         let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
@@ -102,9 +113,9 @@ if let evalPath {
         let got = decoder.walk(elements).map(\.value).joined()
         let want = String(parts[1])
         total += 1
-        if got == want { sentenceHits += 1 } else { print("✗ \(want)　→　\(got)") }
+        if relaxed(got) == relaxed(want) { sentenceHits += 1 } else { print("✗ \(want)　→　\(got)") }
         charTotal += want.count
-        charHits += zip(got, want).count { $0 == $1 }
+        charHits += zip(relaxed(got), relaxed(want)).count { $0 == $1 }
     }
     let sentenceRate = Double(sentenceHits) / Double(max(total, 1)) * 100
     let charRate = Double(charHits) / Double(max(charTotal, 1)) * 100

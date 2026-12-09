@@ -7,3 +7,4 @@ build/
 *.preview.png
 Resources/data/lm/*.sjlm
 Resources/data/lm/*.part
+Resources/data/lm/*.sjkn

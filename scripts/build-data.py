@@ -25,6 +25,25 @@ def rows(name):
             yield parts
 
 
+def add_sandhi(scores):
+    """照實際讀音打也找得到詞（scripts/sandhi-add.tsv，取自善解輸入法 BopoMola，MIT）：
+    「一／不／法」的本調與變調互通、「這個」打 ㄓㄟˋ、輕聲詞打本調（東西打 ㄉㄨㄥ ㄒㄧ）。
+    新讀音沿用這個詞在詞庫裡最高的分數；詞庫沒有的詞、已經有的讀音不動。"""
+    best = {}
+    for (r, w), s in scores.items():
+        best[w] = max(s, best.get(w, -math.inf))
+    added = 0
+    path = pathlib.Path(__file__).with_name("sandhi-add.tsv")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        reading, word = line.split("\t")[:2]
+        if word in best and (reading, word) not in scores:
+            scores[(reading, word)] = best[word]
+            added += 1
+    print(f"變調與輕聲本調讀音：加 {added:,} 條")
+
+
 # 詞頻（語料出現次數）
 counts = {}
 for p in rows("phrase.occ"):
@@ -107,6 +126,8 @@ for line in preferred.read_text().splitlines():
     for r, w in keys:
         rival = max((s for s, other in by_reading[r] if other != w), default=-math.inf)
         scores[(r, w)] = max(scores[(r, w)], rival + 0.01)
+
+add_sandhi(scores)
 
 lines = [f"{r} {w} {s:.6f}" for (r, w), s in scores.items()]
 lines.sort()
