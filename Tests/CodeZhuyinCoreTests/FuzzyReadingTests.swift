@@ -41,3 +41,25 @@ private let 相似音詞庫 = Lexicon(dataText: """
     engine.fuzzyReadingEnabled = false
     #expect(engine.preedit().text == "ㄗ")
 }
+
+@Test func 相似音不會蓋過正確讀音_有語言模型時也一樣() {
+    // 回報：開了相似音＋語言模型，打 ㄌㄧˇ 組出「你」（ㄋㄧˇ）。
+    // 「你」的接續機率高，λ·ln P 把詞庫分數上的相似音罰分蓋過去了
+    let 詞庫 = Lexicon(dataText: """
+    ㄌㄧˇ 裡 -6.876476
+    ㄌㄧˇ 李 -8.085960
+    ㄋㄧˇ 你 -6.263917
+    """)
+    var decoder = SentenceDecoder(lexicon: 詞庫)
+    decoder.fuzzyEnabled = true
+    decoder.languageModel = 組模型(
+        詞: ["裡", "李", "你"],
+        接續: ["<s>": (總數: 1000, 後繼: [("你", 300)])]
+    )
+    #expect(decoder.walk([.reading("ㄌㄧˇ")]).map(\.value) == ["裡"])
+    // 相似音的字仍在候選字窗裡，排在正確讀音的字後面
+    let candidates = decoder.candidateSegments([.reading("ㄌㄧˇ")], start: 0).map(\.value)
+    #expect(candidates == ["裡", "李", "你"])
+    // 正確讀音本身照常：ㄋㄧˇ 還是「你」
+    #expect(decoder.walk([.reading("ㄋㄧˇ")]).map(\.value) == ["你"])
+}

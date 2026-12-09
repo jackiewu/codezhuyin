@@ -80,11 +80,13 @@ public struct SentenceDecoder {
     }
 
     /// 內建詞庫＋使用者詞＋相似音變體合流，同值保留調整後分數較高者
-    private func allUnigrams(_ reading: String) -> [Unigram] {
+    /// - Parameter fuzzy: 要不要併入相似音變體（候選字窗要；整句組字只在正確讀音查不到時才要）
+    private func allUnigrams(_ reading: String, fuzzy: Bool = true) -> [Unigram] {
         let extras = extraUnigrams?(reading) ?? []
-        guard fuzzyEnabled || !extras.isEmpty else { return lexicon.unigrams(reading) }
+        let withFuzzy = fuzzy && fuzzyEnabled
+        guard withFuzzy || !extras.isEmpty else { return lexicon.unigrams(reading) }
         var pool = lexicon.unigrams(reading) + extras
-        if fuzzyEnabled {
+        if withFuzzy {
             for variant in FuzzyReading.variants(of: reading) {
                 pool += lexicon.unigrams(variant).map {
                     Unigram(value: $0.value, score: $0.score + fuzzyPenalty)
@@ -100,6 +102,14 @@ public struct SentenceDecoder {
             best[unigram.value] = unigram
         }
         return Array(best.values)
+    }
+
+    /// 整句組字用的詞：正確讀音（含使用者詞、情境詞）查得到就只用它們，查不到才讓相似音遞補。
+    /// 相似音的罰分是詞庫分數上的 −6，但有語言模型時詞庫分數只佔 (1−λ)，罰分會被常用字的接續機率蓋過
+    /// （打 ㄌㄧˇ 組出 ㄋㄧˇ 的「你」）；所以不靠罰分，直接不讓它跟正確讀音的字比。
+    private func walkUnigrams(_ reading: String) -> [Unigram] {
+        let exact = allUnigrams(reading, fuzzy: false)
+        return exact.isEmpty ? allUnigrams(reading) : exact
     }
 
     /// 詞圖上的一個狀態：以某位置結尾的節點，及走到它的最佳分數與回溯指標
@@ -334,7 +344,7 @@ public struct SentenceDecoder {
             return [Node(segment: DecodedSegment(start: start, length: 1, value: text, reading: nil), score: -0.1, usesModel: false)]
         }
         guard let reading = joinedReading(elements, start: start, end: end) else { return [] }
-        let unigrams = allUnigrams(reading)
+        let unigrams = walkUnigrams(reading)
         if !unigrams.isEmpty {
             // 單音節的選字加分只用來在同音字之間排先後，最多讓它剛好當上這個音的第一名，
             // 不能把詞拆散：「是」選過幾十次，加分會大到「測」＋「是」贏過詞庫的「測試」
