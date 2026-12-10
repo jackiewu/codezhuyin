@@ -226,8 +226,33 @@ private func engineWithHabits() -> (InputEngine, UserPhraseStore) {
 
 // MARK: - AI 校正
 
+/// AI 校正用：多一個「妳好」，讓整個詞換成另一個同音詞
+private let AI校正詞庫 = Lexicon(dataText: """
+ㄋㄧˇ 你 -4.0
+ㄋㄧˇ 妳 -6.0
+ㄋㄧˇ 擬 -7.0
+ㄏㄠˇ 好 -4.5
+ㄍㄠ 高 -5.0
+ㄋㄧˇ-ㄏㄠˇ 你好 -6.0
+ㄋㄧˇ-ㄏㄠˇ 妳好 -8.0
+ㄉㄞˋ 代 -5.0
+ㄉㄞˋ 大 -9.0
+ㄇㄚˇ 馬 -5.0
+ㄇㄚˇ 碼 -6.0
+ㄇㄚˇ 嗎 -7.0
+ㄉㄞˋ-ㄇㄚˇ 代碼 -9.0
+ㄗㄞˋ 在 -4.0
+ㄗㄞˋ 再 -5.0
+ㄉㄚˋ 大 -4.0
+ㄨㄛˇ 我 -4.0
+ㄉㄜ˙ 的 -3.0
+ㄉㄧˋ 第 -6.0
+ㄉㄧˋ 的 -9.5
+ㄉㄧˋ 地 -7.0
+""")
+
 @Test func AI校正只採用同音的改動_改到的詞可再改回() {
-    let engine = InputEngine(lexicon: 測試詞庫)
+    let engine = InputEngine(lexicon: AI校正詞庫)
     type(engine, "su3cl3")  // 你好
     let target = engine.correctionTarget
     #expect(target?.text == "你好")
@@ -242,6 +267,29 @@ private func engineWithHabits() -> (InputEngine, UserPhraseStore) {
 
     _ = engine.handle(.arrowDown)  // 改到的詞照常能按 ↓ 換回來
     #expect(engine.sheetView()?.items.map(\.value).contains("你好") == true)
+}
+
+@Test func AI校正不能把詞逐字拆成不是詞的同音字() {
+    // 使用者回報：打「代碼」變成「大嗎」。大也唸 ㄉㄞˋ、嗎也唸 ㄇㄚˇ，逐字看都同音
+    let engine = InputEngine(lexicon: AI校正詞庫)
+    type(engine, "y94294a83")  // 在代碼
+    #expect(engine.preedit().text == "在代碼")
+    #expect(!engine.applyCorrection("在大嗎", to: "在代碼"))  // 「大嗎」不是詞：不改
+    #expect(!engine.applyCorrection("在代嗎", to: "在代碼"))  // 改一個字也不行
+    #expect(engine.preedit().text == "在代碼")
+    #expect(engine.applyCorrection("再大嗎", to: "在代碼"))  // 單字的「在→再」照改，「代碼」不動
+    #expect(engine.preedit().text == "再代碼")
+}
+
+@Test func AI校正不能換成罕用讀音才同音的字() {
+    // 使用者回報：「我第一次」被改成「我的一次」。的唸 ㄉㄧˋ 只在「目的」裡
+    let engine = InputEngine(lexicon: AI校正詞庫)
+    type(engine, "ji32u4")  // 我第
+    #expect(engine.preedit().text == "我第")
+    #expect(!engine.applyCorrection("我的", to: "我第"))
+    #expect(engine.preedit().text == "我第")
+    #expect(engine.applyCorrection("我地", to: "我第"))  // 地 的主要讀音就是 ㄉㄧˋ：照改
+    #expect(engine.preedit().text == "我地")
 }
 
 @Test func AI校正可以跨過標點_標點本身不改() {
