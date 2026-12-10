@@ -36,12 +36,15 @@ jobs:
           {
             echo "### 整句選字正確率"
             echo
-            echo "| 評測集 | 只看詞頻 | 加語言模型 |"
-            echo "|---|---|---|"
+            echo "寬鬆對照：她妳它牠嘗周臺裏與他你他他嚐週台裡視為相同。"
+            echo
+            echo "| 評測集 | 只看詞頻 | bigram | bigram＋承接 |"
+            echo "|---|---|---|---|"
             for set in Tests/Fixtures/sentences.tsv Tests/Fixtures/bopomola/dev302.tsv Tests/Fixtures/bopomola/user-reported.tsv Tests/Fixtures/bopomola/user-typing.tsv; do
               old=$("$CLI" --eval "$set" | grep '^整句正確' | sed 's/^整句正確 //')
+              bigram=$("$CLI" --eval "$set" --lm Resources/data/lm/bigram.sjlm --no-kn | grep '^整句正確' | sed 's/^整句正確 //')
               new=$("$CLI" --eval "$set" --lm Resources/data/lm/bigram.sjlm | grep '^整句正確' | sed 's/^整句正確 //')
-              echo "| $(basename "$set") | $old | $new |"
+              echo "| $(basename "$set") | $old | $bigram | $new |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

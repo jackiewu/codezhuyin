@@ -247,7 +247,8 @@ public struct SentenceDecoder {
                     // 與 pin 底下的詞維持原本的固定分數，只當後面的詞的前文
                     func scored(after context: BigramModel.Context) -> Double {
                         guard let scope = lm, node.usesModel else { return base }
-                        let p = scope.model.probability(of: wordID, after: context, backoff: exp(node.score))
+                        let p = scope.model.probability(
+                            of: wordID, after: context, backoff: exp(node.score), kneserNey: !node.boosted)
                         return scope.lambda * log(max(p, 1e-300)) + (1 - scope.lambda) * node.score
                     }
                     func recurrence(after previous: String?) -> Double {
@@ -332,6 +333,8 @@ public struct SentenceDecoder {
         let score: Double
         /// 照語言模型打分（詞庫裡的詞）；pin、直出片段、查不到的讀音維持固定分數
         var usesModel = true
+        /// 使用者學過、分數被加過的詞：語言模型不套承接，加分才不會被縮回去
+        var boosted = false
     }
 
     private func nodes(_ elements: [Element], start: Int, end: Int, pins: [DecodedSegment]) -> [Node] {
@@ -362,7 +365,8 @@ public struct SentenceDecoder {
             return ranked.map { unigram in
                 Node(
                     segment: DecodedSegment(start: start, length: length, value: unigram.value, reading: reading),
-                    score: walkScore(unigram)
+                    score: walkScore(unigram),
+                    boosted: walkScore(unigram) > unigram.score
                 )
             }
         }

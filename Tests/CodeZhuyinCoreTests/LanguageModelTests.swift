@@ -7,7 +7,9 @@ func 組模型(
     詞: [String],
     接續: [String: (總數: UInt64, 後繼: [(String, UInt32)])],
     總次數: UInt64 = 1000,
-    句尾次數: UInt64 = 100
+    句尾次數: UInt64 = 100,
+    承接: [String: UInt32]? = nil,
+    β: Double = 1
 ) -> BigramModel {
     let vocab = ["<s>", "</s>"] + 詞.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
     let id = Dictionary(uniqueKeysWithValues: vocab.enumerated().map { ($1, $0) })
@@ -37,7 +39,20 @@ func 組模型(
     put(UInt32(entries.count))
     for e in entries { put(e.0) }
     for e in entries { put(e.1) }
-    return try! BigramModel(data: bytes as NSData)
+    // 承接側檔 SJKN0002：magic、V、通語 SHA-256（測試不核對，填 0）、θ、β、ΣN′、N u32[V]
+    let side: Data? = 承接.map { counts in
+        var side = Data("SJKN0002".utf8)
+        func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { side.append(contentsOf: $0) } }
+        put(UInt32(vocab.count))
+        side.append(Data(count: 32))
+        put(UInt32(1))
+        put(β.bitPattern)
+        let n = vocab.map { counts[$0] ?? 0 }
+        put(UInt64(n.dropFirst(2).reduce(0) { $0 + UInt64($1) + 1 }))
+        for value in n { put(value) }
+        return side
+    }
+    return try! BigramModel(data: bytes as NSData, kneserNey: side.map { $0 as NSData })
 }
 
 private let 接續詞庫 = Lexicon(dataText: """
@@ -109,4 +124,55 @@ private let 接續模型 = 組模型(
     let pin = DecodedSegment(start: 0, length: 1, value: "在", reading: "ㄗㄞˋ")
     let result = decoder.walk([.reading("ㄗㄞˋ"), .reading("ㄐㄧㄢˋ")], pins: [pin])
     #expect(result.first?.value == "在")
+}
+
+@Test func 承接換掉回退值() {
+    // 「長」只出現在固定搭配裡（接續次數 0），「漲」接在很多詞後面
+    let model = 組模型(
+        詞: ["長", "漲", "高"],
+        接續: ["高": (總數: 10, 後繼: [("長", 5)])],
+        承接: ["長": 0, "漲": 9, "高": 3],
+        β: 1
+    )
+    #expect(model.hasKneserNey)
+    let ΣN = Double(1 + 10 + 4)
+    let 長 = model.wordID("長"), 漲 = model.wordID("漲")
+    // 沒有前文條目：P = pb_KN = β·N′/ΣN′ + (1−β)·pb，β = 1 時和詞庫機率無關
+    #expect(abs(model.probability(of: 漲, after: .none, backoff: 0.5) - 10 / ΣN) < 1e-12)
+    #expect(abs(model.probability(of: 長, after: .none, backoff: 0.5) - 1 / ΣN) < 1e-12)
+    // 學過的詞不套承接
+    #expect(model.probability(of: 長, after: .none, backoff: 0.5, kneserNey: false) == 0.5)
+    // 保留的詞對：(c − D)/總數 + back·pb_KN
+    let 高 = model.context(of: "高")
+    let back = 1 - 4.25 / 10
+    #expect(abs(model.probability(of: 長, after: 高, backoff: 0.5) - (0.425 + back / ΣN)) < 1e-12)
+    // 句尾不套承接
+    #expect(model.endProbability(after: .none) == 0.1)
+}
+
+@Test func 承接側檔詞數不合就載入失敗() {
+    let bad = Data("SJKN0002".utf8) + Data(count: 56)
+    #expect(throws: BigramModel.LoadError.self) {
+        _ = try BigramModel(data: 組模型資料() as NSData, kneserNey: bad as NSData)
+    }
+}
+
+/// 最小的 SJLM0001：只有 <s>、</s> 與一個詞，沒有前文條目
+private func 組模型資料() -> Data {
+    var bytes = Data("SJLM0001".utf8)
+    func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) } }
+    let vocab = ["<s>", "</s>", "長"]
+    put(UInt32(vocab.count))
+    put(UInt64(1000))
+    put(UInt64(100))
+    put(0.75.bitPattern)
+    for word in vocab {
+        put(UInt16(word.utf8.count))
+        bytes.append(contentsOf: Array(word.utf8))
+    }
+    for _ in vocab { put(UInt64(1)) }
+    put(UInt32(0))      // 前文數
+    put(UInt32(0))      // offsets[0]
+    put(UInt32(0))      // 條目數
+    return bytes
 }

@@ -10,5 +10,12 @@ bigram.sjlm — 善解輸入法 BopoMola 的語言模型「通語」SJ-LM-7-9.7M
         Tatoeba contributors。完整來源與署名見 BopoMola 的 LICENSES/data.md。
   碼注音未修改這個檔案，原樣散布；它以 CC BY-SA 4.0 授權，與碼注音程式碼的 MIT 授權分開。
 
-讀檔與機率公式依 BopoMola 的規格文件（docs/spec/models.md §3.1、docs/spec/decoder.md §3.1、§4.3、§4.6，
+kn.sjkn — 善解輸入法 BopoMola 的 Kneser–Ney 接續次數側檔「承接」SJ-KN-2-397K
+  來源：https://github.com/Nanako0129/BopoMola （Release sj-kn-2-397k）
+  SHA-256：880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
+  授權：CC BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）
+  內容：每個詞接在幾種不同的詞後面（由上面通語的同一批語料計數），綁定 bigram.sjlm。
+  署名：同 bigram.sjlm。碼注音未修改這個檔案，原樣散布。
+
+讀檔與機率公式依 BopoMola 的規格文件（docs/spec/models.md §3.1、docs/spec/decoder.md §3.1、§3.3、§4.3、§4.6，
 程式碼授權 Apache-2.0）以 Swift 重新實作，見 Sources/CodeZhuyinCore/BigramModel.swift。

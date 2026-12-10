@@ -5,7 +5,7 @@ import CodeZhuyinCore
 enum LexiconStore {
     private(set) static var lexicon: Lexicon?
     private(set) static var englishDetector: EnglishDetector?
-    /// 詞語接續模型（App 內附 data/lm/bigram.sjlm，CC BY-SA 4.0）：沒有檔就是 nil，組字退回只看詞頻
+    /// 詞語接續模型（App 內附 data/lm/bigram.sjlm＋承接側檔 kn.sjkn，CC BY-SA 4.0）：沒有檔就是 nil，組字退回只看詞頻
     private(set) static var languageModel: BigramModel?
     private static var loading = false
     private static var systemWords: [String] = []
@@ -25,6 +25,7 @@ enum LexiconStore {
         loading = true
         let url = Bundle.main.url(forResource: "data", withExtension: "txt", subdirectory: "data")
         let lmURL = Bundle.main.url(forResource: "bigram", withExtension: "sjlm", subdirectory: "data/lm")
+        let knURL = Bundle.main.url(forResource: "kn", withExtension: "sjkn", subdirectory: "data/lm")
         let contextEnglish = Contexts.store.englishWords  // 主執行緒先取好，背景只讀複本
         DispatchQueue.global(qos: .userInitiated).async {
             let loaded: Lexicon
@@ -42,7 +43,13 @@ enum LexiconStore {
             var model: BigramModel?
             if let lmURL {
                 do {
-                    model = try BigramModel(contentsOf: lmURL)
+                    do {
+                        model = try BigramModel(contentsOf: lmURL, kneserNey: knURL)
+                    } catch {
+                        // 承接側檔壞了也不影響 bigram：退回不帶側檔
+                        Log.general.error("承接側檔載入失敗：\(String(describing: error), privacy: .public)，只用 bigram")
+                        model = try BigramModel(contentsOf: lmURL)
+                    }
                 } catch {
                     Log.general.error("語言模型載入失敗：\(String(describing: error), privacy: .public)，組字改回只看詞頻")
                 }
