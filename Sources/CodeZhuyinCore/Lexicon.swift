@@ -4,14 +4,18 @@ import Foundation
 public struct Unigram: Equatable, Sendable {
     public let value: String
     public let score: Double
+    /// 常用詞優先表（scripts/preferred-words.txt）的詞：整句選字時另外加分，
+    /// 免得語料統計把工作用語蓋掉（單打 ㄔㄥˊ ㄕˋ 出「城市」而不是「程式」）
+    public let preferred: Bool
 
-    public init(value: String, score: Double) {
+    public init(value: String, score: Double, preferred: Bool = false) {
         self.value = value
         self.score = score
+        self.preferred = preferred
     }
 }
 
-/// 詞庫：data.txt 格式（`讀音 詞 分數`，讀音的音節以 - 連接）。
+/// 詞庫：data.txt 格式（`讀音 詞 分數`，讀音的音節以 - 連接；第四欄 `*` 是常用詞優先表的詞）。
 /// 載入後唯讀，可跨執行緒共享。
 public final class Lexicon: Sendable {
     private let map: [String: [Unigram]]
@@ -26,9 +30,10 @@ public final class Lexicon: Sendable {
         for line in dataText.split(separator: "\n") {
             if line.isEmpty || line.hasPrefix("#") { continue }
             let fields = line.split(separator: " ")
-            guard fields.count == 3, let score = Double(fields[2]) else { continue }
+            guard fields.count == 3 || fields.count == 4, let score = Double(fields[2]) else { continue }
             let reading = String(fields[0])
-            building[reading, default: []].append(Unigram(value: String(fields[1]), score: score))
+            let preferred = fields.count == 4 && fields[3] == "*"
+            building[reading, default: []].append(Unigram(value: String(fields[1]), score: score, preferred: preferred))
             let syllables = 1 + reading.count(where: { $0 == "-" })
             if syllables > span { span = syllables }
         }

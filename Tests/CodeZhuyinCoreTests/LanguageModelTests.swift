@@ -176,3 +176,19 @@ private func 組模型資料() -> Data {
     put(UInt32(0))      // 條目數
     return bytes
 }
+
+@Test func 常用詞優先表的詞在語言模型下仍然優先() {
+    // 使用者回報：單打 ㄔㄥˊ ㄕˋ 出「城市」。表上的詞在詞庫只領先 0.01，語料統計一壓就輸
+    let 詞庫 = Lexicon(dataText: """
+    ㄔㄥˊ-ㄕˋ 程式 -6.99 *
+    ㄔㄥˊ-ㄕˋ 城市 -7.0
+    """)
+    #expect(詞庫.unigrams("ㄔㄥˊ-ㄕˋ").first?.preferred == true)
+    let model = 組模型(詞: ["城市", "程式"], 接續: ["<s>": (總數: 1000, 後繼: [("城市", 2)])])
+    var decoder = SentenceDecoder(lexicon: 詞庫)
+    decoder.languageModel = model
+    let 讀音: [Element] = [.reading("ㄔㄥˊ"), .reading("ㄕˋ")]
+    #expect(decoder.walk(讀音).map(\.value) == ["程式"])
+    decoder.preferredBonus = 0
+    #expect(decoder.walk(讀音).map(\.value) == ["城市"])  // 沒有加分就被語料統計蓋掉
+}

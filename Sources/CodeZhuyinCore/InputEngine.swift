@@ -1108,12 +1108,33 @@ public final class InputEngine {
                 chars[index] = proposed[index]
             }
         }
-        guard chars != old else { return false }
         // 元素 → 它那個字在文字裡的位置（注音元素前面可能掛著自動空白，字在最後）
         func charIndex(_ element: Int) -> Int {
             let next = element + 1 < parts.offsets.count ? parts.offsets[element + 1] : chars.count
             return next - 1
         }
+        // 詞不能被逐字拆成不是詞的同音字：AI 的文法只限制每一格同音，
+        // 「代碼」會被換成「大嗎」（大也唸 ㄉㄞˋ、嗎也唸 ㄇㄚˇ）。多字詞改完要還是這個讀音下的詞
+        // （詞庫、使用者詞、情境詞），否則這個詞整個不改；單字照舊可以換（在→再）
+        for segment in walked where segment.length >= 2 {
+            guard let reading = segment.reading else { continue }
+            let indices = (segment.start..<segment.end).map(charIndex)
+            let changed = String(indices.map { chars[$0] })
+            guard changed != String(indices.map { old[$0] }) else { continue }
+            if !isWord(changed, reading: reading) {
+                for index in indices { chars[index] = old[index] }
+            }
+        }
+        // 單字不能換成「只在罕用讀音下才同音」的字：「的」唸 ㄉㄧˋ（目的）、「大」唸 ㄉㄞˋ（大夫）
+        // 都查得到，AI 卻會因為「我的」常見把「我第一次」改成「我的一次」。
+        // 這個讀音的分數比那個字最常用的讀音低 5 以上（破音字表的罕用讀音）就不換
+        for segment in walked where segment.length == 1 {
+            guard let reading = segment.reading else { continue }
+            let index = charIndex(segment.start)
+            guard chars[index] != old[index], isRareReading(String(chars[index]), reading: reading) else { continue }
+            chars[index] = old[index]
+        }
+        guard chars != old else { return false }
         for segment in walked where segment.reading != nil
             && (segment.start..<segment.end).contains(where: { chars[charIndex($0)] != old[charIndex($0)] }) {
             pins.removeAll { $0.start < segment.end && segment.start < $0.end }
@@ -1124,6 +1145,21 @@ public final class InputEngine {
         }
         rewalk()
         return true
+    }
+
+    /// 這個字在這個讀音下是不是罕用讀音（比它最常用的讀音低 5 以上，約 150 倍）
+    private func isRareReading(_ char: String, reading: String) -> Bool {
+        guard let score = lexicon.unigrams(reading).first(where: { $0.value == char })?.score,
+              let main = lexicon.readings(ofCharacter: char).first,
+              let best = lexicon.unigrams(main).first(where: { $0.value == char })?.score
+        else { return false }
+        return score < best - 5
+    }
+
+    /// 這個讀音下有沒有這個詞（詞庫＋使用者詞＋情境詞）
+    private func isWord(_ value: String, reading: String) -> Bool {
+        lexicon.unigrams(reading).contains { $0.value == value }
+            || (decoder.extraUnigrams?(reading) ?? []).contains { $0.value == value }
     }
 
     /// 要給 AI 接下去的「目前組好的字」：注音打完一個音節、游標在句尾時才有值

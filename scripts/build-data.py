@@ -111,6 +111,7 @@ by_reading = collections.defaultdict(list)
 for (r, w), s in scores.items():
     by_reading[r].append((s, w))
 preferred = pathlib.Path(__file__).with_name("preferred-words.txt")
+preferred_keys = set()  # 表上的（讀音, 詞）：data.txt 第四欄寫 *，整句選字另外加分
 for line in preferred.read_text().splitlines():
     parts = line.split()
     if not parts or parts[0].startswith("#"):
@@ -126,10 +127,11 @@ for line in preferred.read_text().splitlines():
     for r, w in keys:
         rival = max((s for s, other in by_reading[r] if other != w), default=-math.inf)
         scores[(r, w)] = max(scores[(r, w)], rival + 0.01)
+        preferred_keys.add((r, w))
 
 add_sandhi(scores)
 
-lines = [f"{r} {w} {s:.6f}" for (r, w), s in scores.items()]
+lines = [f"{r} {w} {s:.6f}" + (" *" if (r, w) in preferred_keys else "") for (r, w), s in scores.items()]
 lines.sort()
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text("# format org.openvanilla.mcbopomofo.sorted\n" + "\n".join(lines) + "\n")

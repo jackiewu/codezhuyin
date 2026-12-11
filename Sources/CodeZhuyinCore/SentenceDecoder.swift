@@ -56,6 +56,10 @@ public struct SentenceDecoder {
     public var leftContext = ""
     /// 前文重現的加分（每對相鄰漢字）：BopoMola RECUR_BETA = 2（log10）換成 ln
     private let recurrenceBonus = 2 * M_LN10
+    /// 常用詞優先表的詞每用到一次加的分（ln）：有語言模型時詞庫分數只佔 (1−λ)，
+    /// 表上「只領先同音詞 0.01」的安排被語料統計蓋掉（程式→城市、上線、匯出）。
+    /// 1.0 由 --eval 掃描（0.5～4）：再大就把「上限」改成「上線」（同 BopoMola word-boost.tsv）
+    public var preferredBonus = 1.0
     /// 相似音（ㄓㄗ、ㄕㄙ、ㄣㄥ…互通）：開啟後打錯也找得到字
     public var fuzzyEnabled = false
     /// 相似音候選的罰分：確保正確讀音永遠排在前面，只在沒有更好選擇時遞補
@@ -250,6 +254,7 @@ public struct SentenceDecoder {
                         let p = scope.model.probability(
                             of: wordID, after: context, backoff: exp(node.score), kneserNey: !node.boosted)
                         return scope.lambda * log(max(p, 1e-300)) + (1 - scope.lambda) * node.score
+                            + (node.preferred ? preferredBonus : 0)
                     }
                     func recurrence(after previous: String?) -> Double {
                         guard let scope = lm, isText else { return 0 }
@@ -335,6 +340,8 @@ public struct SentenceDecoder {
         var usesModel = true
         /// 使用者學過、分數被加過的詞：語言模型不套承接，加分才不會被縮回去
         var boosted = false
+        /// 常用詞優先表的詞
+        var preferred = false
     }
 
     private func nodes(_ elements: [Element], start: Int, end: Int, pins: [DecodedSegment]) -> [Node] {
@@ -366,7 +373,8 @@ public struct SentenceDecoder {
                 Node(
                     segment: DecodedSegment(start: start, length: length, value: unigram.value, reading: reading),
                     score: walkScore(unigram),
-                    boosted: walkScore(unigram) > unigram.score
+                    boosted: walkScore(unigram) > unigram.score,
+                    preferred: unigram.preferred
                 )
             }
         }
