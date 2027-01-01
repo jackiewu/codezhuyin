@@ -192,3 +192,27 @@ private func 組模型資料() -> Data {
     decoder.preferredBonus = 0
     #expect(decoder.walk(讀音).map(\.value) == ["城市"])  // 沒有加分就被語料統計蓋掉
 }
+
+@Test func 罕用讀音的字不會蓋過這個音的常用字() {
+    // 使用者回報：打 ㄧㄡˋ 一直出「有」。語言模型不看讀音，只知道「有」比「又」常見
+    let 詞庫 = Lexicon(dataText: """
+    ㄧㄡˇ 有 -4.9
+    ㄧㄡˋ 又 -7.2
+    ㄧㄡˋ 有 -11.1
+    ㄔㄤˊ 長 -6.5
+    ㄓㄤˇ 長 -12.7
+    ㄔㄥˊ-ㄓㄤˇ 成長 -8.0
+    ㄧˊ 一 -12.0
+    ㄧ 一 -4.0
+    """)
+    #expect(詞庫.isRareReading("ㄧㄡˋ", "有"))
+    #expect(!詞庫.isRareReading("ㄧㄡˋ", "又"))
+    #expect(!詞庫.isRareReading("ㄓㄤˇ", "長"))  // 多字詞（成長）常用這個讀音
+    #expect(!詞庫.isRareReading("ㄧˊ", "一"))    // 變調照唸法打
+    let model = 組模型(詞: ["有", "又"], 接續: ["<s>": (總數: 1000, 後繼: [("有", 300), ("又", 5)])])
+    var decoder = SentenceDecoder(lexicon: 詞庫)
+    decoder.languageModel = model
+    #expect(decoder.walk([.reading("ㄧㄡˋ")]).map(\.value) == ["又"])
+    decoder.rareReadingPenalty = 0
+    #expect(decoder.walk([.reading("ㄧㄡˋ")]).map(\.value) == ["有"])  // 不扣分就被語料統計蓋掉
+}
