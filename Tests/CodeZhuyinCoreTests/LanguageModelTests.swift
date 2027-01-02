@@ -216,3 +216,24 @@ private func 組模型資料() -> Data {
     decoder.rareReadingPenalty = 0
     #expect(decoder.walk([.reading("ㄧㄡˋ")]).map(\.value) == ["有"])  // 不扣分就被語料統計蓋掉
 }
+
+@Test func 單打一個音時選過的字優先() {
+    // 使用者回報：打「地」出現別的字。語言模型覺得單獨一個字「第」比較常見，選過「地」也沒用
+    let 詞庫 = Lexicon(dataText: """
+    ㄉㄧˋ 地 -6.1
+    ㄉㄧˋ 第 -6.9
+    ㄧ 一 -4.0
+    ㄉㄧˋ-ㄧ 第一 -7.0
+    """)
+    let model = 組模型(
+        詞: ["地", "第", "一", "第一"],
+        接續: ["<s>": (總數: 1000, 後繼: [("第", 300), ("地", 20), ("第一", 50)])]
+    )
+    var decoder = SentenceDecoder(lexicon: 詞庫)
+    decoder.languageModel = model
+    #expect(decoder.walk([.reading("ㄉㄧˋ")]).map(\.value) == ["第"])
+    decoder.scoreBonus = { _, value in value == "地" ? 2.0 * log(2.0) : 0 }  // 選過一次
+    #expect(decoder.walk([.reading("ㄉㄧˋ")]).map(\.value) == ["地"])
+    // 句子裡照舊看前後文：不會把「第一」拆成「地」＋「一」
+    #expect(decoder.walk([.reading("ㄉㄧˋ"), .reading("ㄧ")]).map(\.value).joined() == "第一")
+}
