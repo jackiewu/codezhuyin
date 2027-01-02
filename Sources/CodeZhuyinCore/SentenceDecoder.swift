@@ -303,7 +303,24 @@ public struct SentenceDecoder {
             position = state.segment.start
             index = state.prevIndex
         }
-        return result.reversed()
+        let walked = Array(result.reversed())
+        return lm == nil ? walked : learnedSingle(elements, pins: pins, instead: walked)
+    }
+
+    /// 只打一個音時，選過的字優先：語言模型下詞庫分數只佔 (1−λ)，單字又被限制「最多剛好當上第一名」，
+    /// 學習加分幾乎不起作用（選過「地」，單打 ㄉㄧˋ 還是「第」）。
+    /// 只管單獨一個音：句子裡的字照舊由前後文決定，選字加分不拆詞（單字全面加分會把「再」改成「在」這類，評測改壞幾十句）。
+    /// 選過的字（含學習加分）要比語言模型選的字（含它的學習加分）分數高才換，沒有語言模型時同樣的門檻
+    private func learnedSingle(_ elements: [Element], pins: [DecodedSegment], instead walked: [DecodedSegment]) -> [DecodedSegment] {
+        guard elements.count == 1, pins.isEmpty, case .reading(let reading) = elements[0],
+              let current = walked.first, walked.count == 1 else { return walked }
+        let unigrams = walkUnigrams(reading)
+        let currentScore = unigrams.first { $0.value == current.value }.map { adjusted($0, reading: reading) } ?? -.infinity
+        let learned = unigrams
+            .filter { adjusted($0, reading: reading) > $0.score && adjusted($0, reading: reading) > currentScore }
+            .max { adjusted($0, reading: reading) < adjusted($1, reading: reading) }
+        guard let learned else { return walked }
+        return [DecodedSegment(start: 0, length: 1, value: learned.value, reading: reading)]
     }
 
     /// 候選字窗用：從 start 起所有跨距的候選，長詞在前、同長依分數（含學習加權）
