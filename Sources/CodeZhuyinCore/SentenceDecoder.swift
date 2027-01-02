@@ -60,6 +60,10 @@ public struct SentenceDecoder {
     /// 表上「只領先同音詞 0.01」的安排被語料統計蓋掉（程式→城市、上線、匯出）。
     /// 1.0 由 --eval 掃描（0.5～4）：再大就把「上限」改成「上線」（同 BopoMola word-boost.tsv）
     public var preferredBonus = 1.0
+    /// 罕用讀音的單字（Lexicon.isRareReading）每用到一次扣的分（ln）：語言模型不看讀音，
+    /// 只知道「有」比「又」常見得多，打 ㄧㄡˋ 就組出「有」、打 ㄉㄧˋ 組出「的」。
+    /// 6 由 --eval 掃描（6～20 結果相同）；候選字窗照舊列得到這些字，使用者選過的（學習加分）不扣
+    public var rareReadingPenalty = 6.0
     /// 相似音（ㄓㄗ、ㄕㄙ、ㄣㄥ…互通）：開啟後打錯也找得到字
     public var fuzzyEnabled = false
     /// 相似音候選的罰分：確保正確讀音永遠排在前面，只在沒有更好選擇時遞補
@@ -254,7 +258,7 @@ public struct SentenceDecoder {
                         let p = scope.model.probability(
                             of: wordID, after: context, backoff: exp(node.score), kneserNey: !node.boosted)
                         return scope.lambda * log(max(p, 1e-300)) + (1 - scope.lambda) * node.score
-                            + (node.preferred ? preferredBonus : 0)
+                            + (node.preferred ? preferredBonus : 0) - (node.rare ? rareReadingPenalty : 0)
                     }
                     func recurrence(after previous: String?) -> Double {
                         guard let scope = lm, isText else { return 0 }
@@ -342,6 +346,8 @@ public struct SentenceDecoder {
         var boosted = false
         /// 常用詞優先表的詞
         var preferred = false
+        /// 罕用讀音的單字（打 ㄧㄡˋ 的「有」）
+        var rare = false
     }
 
     private func nodes(_ elements: [Element], start: Int, end: Int, pins: [DecodedSegment]) -> [Node] {
@@ -374,7 +380,9 @@ public struct SentenceDecoder {
                     segment: DecodedSegment(start: start, length: length, value: unigram.value, reading: reading),
                     score: walkScore(unigram),
                     boosted: walkScore(unigram) > unigram.score,
-                    preferred: unigram.preferred
+                    preferred: unigram.preferred,
+                    rare: length == 1 && walkScore(unigram) <= unigram.score
+                        && lexicon.isRareReading(reading, unigram.value)
                 )
             }
         }

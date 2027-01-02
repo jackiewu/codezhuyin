@@ -23,6 +23,17 @@ public final class Lexicon: Sendable {
     private let charReadings: [String: [String]]
     /// 詞庫中最長的詞（音節數），詞圖搜尋的跨距上限
     public let maxSpan: Int
+    /// 罕用讀音的單字（key 是「讀音 字」）：整句選字有語言模型時另外扣分，見 isRareReading
+    private let rareReadings: Set<String>
+
+    /// 罕用讀音：單字在這個讀音的分數比它最常用的讀音低 rareGap 以上，
+    /// 而且詞庫裡用到這個字的多字詞，用這個讀音的（依詞頻加權）不到 rarePhraseShare。
+    /// 「有 ㄧㄡˋ」「的 ㄉㄧˋ」「大 ㄉㄞˋ」「會 ㄎㄨㄞˋ」是；「長 ㄓㄤˇ」（成長、校長）、「和 ㄏㄢˋ」不是。
+    /// 門檻由 --eval 四份評測集掃描（gap 4～5、share 0.02～0.1 都不改壞任何一句）
+    static let rareGap = 5.0
+    static let rarePhraseShare = 0.1
+    /// 變調讀音（一 ㄧˊ／ㄧˋ、不 ㄅㄨˊ）照唸法打是正常的，不算罕用
+    private static let sandhi: Set<String> = ["ㄧˊ 一", "ㄧˋ 一", "ㄅㄨˊ 不"]
 
     public init(dataText: String) {
         var building: [String: [Unigram]] = [:]
@@ -49,6 +60,46 @@ public final class Lexicon: Sendable {
         charReadings = chars.mapValues { $0.sorted { $0.1 > $1.1 }.map(\.0) }
         map = building
         maxSpan = span
+        rareReadings = Self.findRareReadings(building, singles: chars)
+    }
+
+    private static func findRareReadings(_ map: [String: [Unigram]], singles: [String: [(String, Double)]]) -> Set<String> {
+        // 先找分數差得多的（讀音, 字），再看多字詞裡這個讀音用得多不多
+        var candidates: [Character: Set<String>] = [:]
+        for (char, readings) in singles {
+            guard let best = readings.map(\.1).max(), let c = char.first else { continue }
+            for (reading, score) in readings where best - score >= rareGap && !sandhi.contains("\(reading) \(char)") {
+                candidates[c, default: []].insert(reading)
+            }
+        }
+        guard !candidates.isEmpty else { return [] }
+        var used: [Character: [String: Double]] = [:]
+        var total: [Character: Double] = [:]
+        for (reading, unigrams) in map where reading.contains("-") {
+            let syllables = reading.split(separator: "-")
+            for unigram in unigrams {
+                let chars = Array(unigram.value)
+                guard chars.count == syllables.count else { continue }
+                let mass = exp(unigram.score)
+                for (char, syllable) in zip(chars, syllables) where candidates[char] != nil {
+                    total[char, default: 0] += mass
+                    used[char, default: [:]][String(syllable), default: 0] += mass
+                }
+            }
+        }
+        var rare = Set<String>()
+        for (char, readings) in candidates {
+            let all = total[char] ?? 0
+            for reading in readings where all == 0 || (used[char]?[reading] ?? 0) / all < rarePhraseShare {
+                rare.insert("\(reading) \(char)")
+            }
+        }
+        return rare
+    }
+
+    /// 這個單字在這個讀音是不是罕用讀音（打 ㄧㄡˋ 的人要的是「又」，不是「有」）
+    public func isRareReading(_ reading: String, _ value: String) -> Bool {
+        rareReadings.contains("\(reading) \(value)")
     }
 
     public convenience init(contentsOf url: URL) throws {
